@@ -629,6 +629,66 @@ ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( Controller
 }
 
 
+// ---- origin translation (XBox360 layout -> other controller families) ----
+// All origins generated internally are in the XBox360 layout, these are translated
+// to the family selected by 'type=' in configs.app.ini [app::controller]
+#define GBE_ORIGIN_ROW(P, FS, FE, FW, FN, START, BACK) { \
+    k_EInputActionOrigin_##P##_##FS, k_EInputActionOrigin_##P##_##FE, k_EInputActionOrigin_##P##_##FW, k_EInputActionOrigin_##P##_##FN, \
+    k_EInputActionOrigin_##P##_LeftBumper, k_EInputActionOrigin_##P##_RightBumper, \
+    k_EInputActionOrigin_##P##_##START, k_EInputActionOrigin_##P##_##BACK, \
+    k_EInputActionOrigin_##P##_LeftTrigger_Pull, k_EInputActionOrigin_##P##_LeftTrigger_Click, \
+    k_EInputActionOrigin_##P##_RightTrigger_Pull, k_EInputActionOrigin_##P##_RightTrigger_Click, \
+    k_EInputActionOrigin_##P##_LeftStick_Move, k_EInputActionOrigin_##P##_LeftStick_Click, \
+    k_EInputActionOrigin_##P##_LeftStick_DPadNorth, k_EInputActionOrigin_##P##_LeftStick_DPadSouth, \
+    k_EInputActionOrigin_##P##_LeftStick_DPadWest, k_EInputActionOrigin_##P##_LeftStick_DPadEast, \
+    k_EInputActionOrigin_##P##_RightStick_Move, k_EInputActionOrigin_##P##_RightStick_Click, \
+    k_EInputActionOrigin_##P##_RightStick_DPadNorth, k_EInputActionOrigin_##P##_RightStick_DPadSouth, \
+    k_EInputActionOrigin_##P##_RightStick_DPadWest, k_EInputActionOrigin_##P##_RightStick_DPadEast, \
+    k_EInputActionOrigin_##P##_DPad_North, k_EInputActionOrigin_##P##_DPad_South, \
+    k_EInputActionOrigin_##P##_DPad_West, k_EInputActionOrigin_##P##_DPad_East, \
+    k_EInputActionOrigin_##P##_DPad_Move }
+
+// order = layout of the XBox360 block, from k_EInputActionOrigin_XBox360_A to k_EInputActionOrigin_XBox360_DPad_Move
+static constexpr int GBE_XBOX360_BLOCK_SIZE = 29;
+static const EInputActionOrigin gbe_origins_xbox360[GBE_XBOX360_BLOCK_SIZE] = GBE_ORIGIN_ROW(XBox360, A, B, X, Y, Start, Back);
+static const EInputActionOrigin gbe_origins_xboxone[GBE_XBOX360_BLOCK_SIZE] = GBE_ORIGIN_ROW(XBoxOne, A, B, X, Y, Menu, View);
+// face buttons are mapped by position: south, east, west, north
+static const EInputActionOrigin gbe_origins_ps4[GBE_XBOX360_BLOCK_SIZE] = GBE_ORIGIN_ROW(PS4, X, Circle, Square, Triangle, Options, Share);
+static const EInputActionOrigin gbe_origins_ps5[GBE_XBOX360_BLOCK_SIZE] = GBE_ORIGIN_ROW(PS5, X, Circle, Square, Triangle, Option, Create);
+static const EInputActionOrigin gbe_origins_switch[GBE_XBOX360_BLOCK_SIZE] = GBE_ORIGIN_ROW(Switch, B, A, Y, X, Plus, Minus);
+
+static const EInputActionOrigin* gbe_origin_table_for_type(ESteamInputType type)
+{
+    switch (type) {
+        case k_ESteamInputType_PS3Controller:
+        case k_ESteamInputType_PS4Controller:       return gbe_origins_ps4;
+        case k_ESteamInputType_PS5Controller:       return gbe_origins_ps5;
+        case k_ESteamInputType_XBoxOneController:   return gbe_origins_xboxone;
+        case k_ESteamInputType_SwitchProController: return gbe_origins_switch;
+        default:                                    return gbe_origins_xbox360;
+    }
+}
+
+// returns the origin unchanged if it isn't in the XBox360 block
+static EInputActionOrigin gbe_translate_xbox360_origin(ESteamInputType type, EInputActionOrigin origin)
+{
+    long idx = (long)origin - (long)k_EInputActionOrigin_XBox360_A;
+    if (idx < 0 || idx >= GBE_XBOX360_BLOCK_SIZE) return origin;
+    return gbe_origin_table_for_type(type)[idx];
+}
+
+// reverse lookup, used to find a glyph file for non-XBox360 origins
+static EInputActionOrigin gbe_origin_to_xbox360(EInputActionOrigin origin)
+{
+    static const EInputActionOrigin* const tables[] = { gbe_origins_xboxone, gbe_origins_ps4, gbe_origins_ps5, gbe_origins_switch };
+    for (auto t : tables) {
+        for (int i = 0; i < GBE_XBOX360_BLOCK_SIZE; ++i) {
+            if (t[i] == origin) return (EInputActionOrigin)((long)k_EInputActionOrigin_XBox360_A + i);
+        }
+    }
+    return origin;
+}
+
 // Get the origin(s) for a digital action within an action set. Returns the number of origins supplied in originsOut. Use this to display the appropriate on-screen prompt for the action.
 // originsOut should point to a STEAM_CONTROLLER_MAX_ORIGINS sized array of EControllerActionOrigin handles
 int Steam_Controller::GetDigitalActionOrigins( ControllerHandle_t controllerHandle, ControllerActionSetHandle_t actionSetHandle, ControllerDigitalActionHandle_t digitalActionHandle, EControllerActionOrigin *originsOut )
@@ -743,6 +803,11 @@ int Steam_Controller::GetDigitalActionOrigins( InputHandle_t inputHandle, InputA
         if (count >= STEAM_INPUT_MAX_ORIGINS) {
             break;
         }
+    }
+
+    {
+        const ESteamInputType type = GetInputTypeForHandle(inputHandle);
+        for (int i = 0; i < count; ++i) originsOut[i] = gbe_translate_xbox360_origin(type, originsOut[i]);
     }
 
     return count;
@@ -876,6 +941,11 @@ int Steam_Controller::GetAnalogActionOrigins( InputHandle_t inputHandle, InputAc
         if (count >= STEAM_INPUT_MAX_ORIGINS) {
             break;
         }
+    }
+
+    {
+        const ESteamInputType type = GetInputTypeForHandle(inputHandle);
+        for (int i = 0; i < count; ++i) originsOut[i] = gbe_translate_xbox360_origin(type, originsOut[i]);
     }
 
     return count;
@@ -1116,6 +1186,10 @@ const char* Steam_Controller::GetGlyphForActionOrigin( EInputActionOrigin eOrigi
     }
 
     auto glyph = steaminput_glyphs.find(eOrigin);
+    if (glyph == steaminput_glyphs.end()) {
+        // non XBox360 origin (e.g. type=PS4): use the XBox360 glyph file as a fallback
+        glyph = steaminput_glyphs.find((EInputActionOrigin)gbe_origin_to_xbox360((EInputActionOrigin)eOrigin));
+    }
     if (glyph == steaminput_glyphs.end()) return "";
     return glyph->second.c_str();
 }
@@ -1183,8 +1257,11 @@ EControllerActionOrigin Steam_Controller::GetActionOriginFromXboxOrigin_( Contro
 
 EInputActionOrigin Steam_Controller::GetActionOriginFromXboxOrigin( InputHandle_t inputHandle, EXboxOrigin eOrigin )
 {
-    PRINT_DEBUG_TODO();
-    return k_EInputActionOrigin_None;
+    PRINT_DEBUG("%llu %i", inputHandle, (int)eOrigin);
+    if (eOrigin < 0 || eOrigin >= k_EXboxOrigin_Count) return k_EInputActionOrigin_None;
+    // EXboxOrigin has the same order as the XBox360 block
+    return gbe_translate_xbox360_origin(GetInputTypeForHandle(inputHandle),
+        (EInputActionOrigin)((long)k_EInputActionOrigin_XBox360_A + (long)eOrigin));
 }
 
 EControllerActionOrigin Steam_Controller::TranslateActionOrigin( ESteamInputType eDestinationInputType, EControllerActionOrigin eSourceOrigin )
@@ -1197,10 +1274,8 @@ EInputActionOrigin Steam_Controller::TranslateActionOrigin( ESteamInputType eDes
 {
     PRINT_DEBUG("steaminput destinationinputtype %d sourceorigin %d", eDestinationInputType, eSourceOrigin );
  
-    if (eDestinationInputType == k_ESteamInputType_XBox360Controller)
-        return eSourceOrigin;
- 
-    return k_EInputActionOrigin_None;
+    // sources are expected in the XBox360 layout (or already in the destination family)
+    return gbe_translate_xbox360_origin(eDestinationInputType, gbe_origin_to_xbox360(eSourceOrigin));
 }
 
 bool Steam_Controller::GetControllerBindingRevision( ControllerHandle_t controllerHandle, int *pMajor, int *pMinor )
