@@ -647,6 +647,8 @@ static void parse_controller_config(class Settings *settings_client)
     std::string type(common_helpers::to_upper(common_helpers::string_strip(ini.GetValue("app::controller", "type", ""))));
     settings_client->controller_settings.controller_type_override = type;
     PRINT_DEBUG("Setting Controller type override to: '%s'", type.c_str());
+    settings_client->controller_settings.back_as_touchpad = ini.GetBoolValue("app::controller", "back_as_touchpad", false);
+    PRINT_DEBUG("Back button shown as touchpad click: %i", (int)settings_client->controller_settings.back_as_touchpad);
     
     bool enabled = ini.GetBoolValue("app::controller", "steam_input", false);
     settings_client->controller_settings.enabled = enabled;

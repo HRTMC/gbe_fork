@@ -110,6 +110,8 @@ struct Controller_Settings {
     std::map<std::string, std::string> action_set_layer_parents{};
     std::map<std::string, std::map<std::string, std::pair<std::set<std::string>, std::string>>> action_set_layers{};
     std::string controller_type_override{};
+    // show the touchpad click instead of Share/Create for the Back button on PS3/PS4/PS5 types
+    bool back_as_touchpad{};
     bool enabled{};
 };
 

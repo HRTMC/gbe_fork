@@ -670,16 +670,31 @@ static const EInputActionOrigin* gbe_origin_table_for_type(ESteamInputType type)
 }
 
 // returns the origin unchanged if it isn't in the XBox360 block
-static EInputActionOrigin gbe_translate_xbox360_origin(ESteamInputType type, EInputActionOrigin origin)
+// back_as_touchpad: on PlayStation types show the touchpad click instead of Share/Create for the Back button
+static EInputActionOrigin gbe_translate_xbox360_origin(ESteamInputType type, EInputActionOrigin origin, bool back_as_touchpad = false)
 {
     long idx = (long)origin - (long)k_EInputActionOrigin_XBox360_A;
     if (idx < 0 || idx >= GBE_XBOX360_BLOCK_SIZE) return origin;
+
+    if (back_as_touchpad && origin == k_EInputActionOrigin_XBox360_Back) {
+        switch (type) {
+            case k_ESteamInputType_PS3Controller:
+            case k_ESteamInputType_PS4Controller: return k_EInputActionOrigin_PS4_CenterPad_Click;
+            case k_ESteamInputType_PS5Controller: return k_EInputActionOrigin_PS5_CenterPad_Click;
+            default: break;
+        }
+    }
+
     return gbe_origin_table_for_type(type)[idx];
 }
 
 // reverse lookup, used to find a glyph file for non-XBox360 origins
 static EInputActionOrigin gbe_origin_to_xbox360(EInputActionOrigin origin)
 {
+    if (origin == k_EInputActionOrigin_PS4_CenterPad_Click || origin == k_EInputActionOrigin_PS5_CenterPad_Click) {
+        return k_EInputActionOrigin_XBox360_Back;
+    }
+
     static const EInputActionOrigin* const tables[] = { gbe_origins_xboxone, gbe_origins_ps4, gbe_origins_ps5, gbe_origins_switch };
     for (auto t : tables) {
         for (int i = 0; i < GBE_XBOX360_BLOCK_SIZE; ++i) {
@@ -807,7 +822,7 @@ int Steam_Controller::GetDigitalActionOrigins( InputHandle_t inputHandle, InputA
 
     {
         const ESteamInputType type = GetInputTypeForHandle(inputHandle);
-        for (int i = 0; i < count; ++i) originsOut[i] = gbe_translate_xbox360_origin(type, originsOut[i]);
+        for (int i = 0; i < count; ++i) originsOut[i] = gbe_translate_xbox360_origin(type, originsOut[i], settings->controller_settings.back_as_touchpad);
     }
 
     return count;
@@ -945,7 +960,7 @@ int Steam_Controller::GetAnalogActionOrigins( InputHandle_t inputHandle, InputAc
 
     {
         const ESteamInputType type = GetInputTypeForHandle(inputHandle);
-        for (int i = 0; i < count; ++i) originsOut[i] = gbe_translate_xbox360_origin(type, originsOut[i]);
+        for (int i = 0; i < count; ++i) originsOut[i] = gbe_translate_xbox360_origin(type, originsOut[i], settings->controller_settings.back_as_touchpad);
     }
 
     return count;
@@ -1261,7 +1276,8 @@ EInputActionOrigin Steam_Controller::GetActionOriginFromXboxOrigin( InputHandle_
     if (eOrigin < 0 || eOrigin >= k_EXboxOrigin_Count) return k_EInputActionOrigin_None;
     // EXboxOrigin has the same order as the XBox360 block
     return gbe_translate_xbox360_origin(GetInputTypeForHandle(inputHandle),
-        (EInputActionOrigin)((long)k_EInputActionOrigin_XBox360_A + (long)eOrigin));
+        (EInputActionOrigin)((long)k_EInputActionOrigin_XBox360_A + (long)eOrigin),
+        settings->controller_settings.back_as_touchpad);
 }
 
 EControllerActionOrigin Steam_Controller::TranslateActionOrigin( ESteamInputType eDestinationInputType, EControllerActionOrigin eSourceOrigin )
@@ -1275,7 +1291,7 @@ EInputActionOrigin Steam_Controller::TranslateActionOrigin( ESteamInputType eDes
     PRINT_DEBUG("steaminput destinationinputtype %d sourceorigin %d", eDestinationInputType, eSourceOrigin );
  
     // sources are expected in the XBox360 layout (or already in the destination family)
-    return gbe_translate_xbox360_origin(eDestinationInputType, gbe_origin_to_xbox360(eSourceOrigin));
+    return gbe_translate_xbox360_origin(eDestinationInputType, gbe_origin_to_xbox360(eSourceOrigin), settings->controller_settings.back_as_touchpad);
 }
 
 bool Steam_Controller::GetControllerBindingRevision( ControllerHandle_t controllerHandle, int *pMajor, int *pMinor )
