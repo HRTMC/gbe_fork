@@ -119,7 +119,15 @@ public ISteamInput
     // one bit per gamepad, set once its SteamInputConfigurationLoaded_t was posted
     unsigned int reported_configs{};
 
+    // the action called SCREENSHOT of the loaded config takes a screenshot with the overlay
+    ControllerDigitalActionHandle_t screenshot_action_handle{};
+    bool screenshot_action_searched{};
+    bool screenshot_was_pressed[GAMEPAD_COUNT]{};
+    bool screenshot_state_known[GAMEPAD_COUNT]{};
+    std::chrono::steady_clock::time_point last_screenshot_time{};
+
     void set_handles(std::map<std::string, std::map<std::string, std::pair<std::set<std::string>, std::string>>> action_sets);
+    void check_screenshot_action();
 
     void RunCallbacks();
     void report_device_changes();

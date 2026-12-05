@@ -649,8 +649,14 @@ static void parse_controller_config(class Settings *settings_client)
     PRINT_DEBUG("Setting Controller type override to: '%s'", type.c_str());
     settings_client->controller_settings.back_as_touchpad = ini.GetBoolValue("app::controller", "back_as_touchpad", false);
     PRINT_DEBUG("Back button shown as touchpad click: %i", (int)settings_client->controller_settings.back_as_touchpad);
+    settings_client->controller_settings.screenshot_action = ini.GetBoolValue("app::controller", "screenshot_action", true);
+    PRINT_DEBUG("Controller SCREENSHOT action takes screenshots: %i", (int)settings_client->controller_settings.screenshot_action);
+    settings_client->controller_settings.rumble_strength = (unsigned int)std::max(0L, std::min(100L, ini.GetLongValue("app::controller", "rumble_strength", 100)));
+    settings_client->controller_settings.rumble_swap_motors = ini.GetBoolValue("app::controller", "rumble_swap_motors", false);
+    PRINT_DEBUG("Rumble strength: %u%%, swap motors: %i", settings_client->controller_settings.rumble_strength, (int)settings_client->controller_settings.rumble_swap_motors);
     settings_client->controller_settings.use_sdl = ini.GetBoolValue("app::controller", "use_sdl", false);
     settings_client->controller_settings.sdl_touchpad_as_back = ini.GetBoolValue("app::controller", "sdl_touchpad_as_back", false);
+    settings_client->controller_settings.ds3_smooth_rumble = ini.GetBoolValue("app::controller", "ds3_smooth_rumble", true);
     PRINT_DEBUG("Use SDL for gamepads: %i, touchpad as back: %i", (int)settings_client->controller_settings.use_sdl, (int)settings_client->controller_settings.sdl_touchpad_as_back);
     
     bool enabled = ini.GetBoolValue("app::controller", "steam_input", false);

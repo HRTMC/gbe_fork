@@ -112,8 +112,16 @@ struct Controller_Settings {
     std::string controller_type_override{};
     // show the touchpad click instead of Share/Create for the Back button on PS3/PS4/PS5 types
     bool back_as_touchpad{};
+    // an action called SCREENSHOT in the controller config takes a screenshot with the overlay
+    bool screenshot_action = true;
+    // rumble strength in percent (0 - 100), applied to both motors
+    unsigned int rumble_strength = 100;
+    // swap the heavy (left) and the light (right) motor
+    bool rumble_swap_motors{};
     // read pads with SDL3 instead of the bundled gamepad library
     bool use_sdl{};
+    // SDL backend: the light motor of a DualShock 3 is only on/off, dim it with PWM
+    bool ds3_smooth_rumble = true;
     // SDL backend: the touchpad click of PS4/PS5 pads also acts as the Back button
     bool sdl_touchpad_as_back{};
     bool enabled{};

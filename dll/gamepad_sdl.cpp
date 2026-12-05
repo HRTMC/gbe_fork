@@ -8,8 +8,11 @@
 #include "dll/common_includes.h"
 
 #include <SDL3/SDL.h>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <mutex>
+#include <thread>
 
 namespace {
 
@@ -25,12 +28,25 @@ struct Slot {
     float stick_x[STICK_COUNT]{}, stick_y[STICK_COUNT]{};   // after the dead zone, y up is positive
     float stick_len[STICK_COUNT]{};
     float trigger[TRIGGER_COUNT]{};
+
+    // last rumble that was asked for, 0.0 - 1.0
+    float rumble_left = 0.0f;
+    float rumble_right = 0.0f;
+    // the light motor of a DS3 is currently switched on by the PWM
+    bool light_motor_on = false;
 };
 
 std::recursive_mutex mtx{};
 Slot slots[SLOT_COUNT]{};
 bool initialized = false;
 bool touchpad_back = false;
+bool smooth_light = false;
+
+// PWM of the light motor of the DualShock 3: 10 steps of 5 ms
+constexpr int PWM_TICK_MS = 5;
+constexpr int PWM_STEPS = 10;
+std::thread pwm_thread{};
+std::atomic<bool> pwm_running{false};
 
 // same dead zones and scaling as libs/gamepad/gamepad.c
 void update_stick(Slot &s, int stick, Sint16 raw_x, Sint16 raw_y, float deadzone)
@@ -146,6 +162,50 @@ void read_state(Slot &s)
     s.trigger[TRIGGER_RIGHT] = trigger_value(SDL_GetGamepadAxis(s.pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
 }
 
+Uint16 to_u16(float value)
+{
+    return (Uint16)(std::min(1.0f, std::max(0.0f, value)) * 65535.0f);
+}
+
+bool is_ps3(const Slot &s)
+{
+    return s.pad && SDL_GetGamepadType(s.pad) == SDL_GAMEPAD_TYPE_PS3;
+}
+
+// the light motor of a DS3 can't be dimmed, a value in between is done with PWM
+bool needs_pwm(const Slot &s)
+{
+    return smooth_light && is_ps3(s) && s.rumble_right > 0.0f && s.rumble_right < 1.0f;
+}
+
+void apply_rumble(Slot &s, bool light_motor_on)
+{
+    // a duration of 0 would stop the rumble right away in SDL, but it has to last until the next call like XInput
+    const Uint32 duration = 0xFFFFFFFFu;
+    const float right = needs_pwm(s) ? (light_motor_on ? 1.0f : 0.0f) : s.rumble_right;
+    s.light_motor_on = light_motor_on;
+    SDL_RumbleGamepad(s.pad, to_u16(s.rumble_left), to_u16(right), duration);
+}
+
+void pwm_loop()
+{
+    int tick = 0;
+    while (pwm_running) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(PWM_TICK_MS));
+        tick = (tick + 1) % PWM_STEPS;
+
+        std::lock_guard<std::recursive_mutex> lock(mtx);
+        for (auto &s : slots) {
+            if (!needs_pwm(s)) continue;
+
+            // on for the first 'on_steps' ticks of every period, at least 1 and at most PWM_STEPS - 1
+            const int on_steps = std::min(PWM_STEPS - 1, std::max(1, (int)std::lround(s.rumble_right * PWM_STEPS)));
+            const bool on = tick < on_steps;
+            if (on != s.light_motor_on) apply_rumble(s, on);
+        }
+    }
+}
+
 bool valid(int slot)
 {
     return slot >= 0 && slot < SLOT_COUNT && slots[slot].pad != nullptr;
@@ -155,12 +215,13 @@ bool valid(int slot)
 
 namespace sdl_pad {
 
-bool init(bool touchpad_as_back)
+bool init(bool touchpad_as_back, bool smooth_light_motor)
 {
     std::lock_guard<std::recursive_mutex> lock(mtx);
     if (initialized) return true;
 
     touchpad_back = touchpad_as_back;
+    smooth_light = smooth_light_motor;
 
     // there is no window, so pads must report in the background
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -175,6 +236,10 @@ bool init(bool touchpad_as_back)
     SDL_SetGamepadEventsEnabled(false);
 
     initialized = true;
+    if (smooth_light) {
+        pwm_running = true;
+        pwm_thread = std::thread(pwm_loop);
+    }
     PRINT_DEBUG("SDL gamepad backend initialized");
     update();
     return true;
@@ -182,6 +247,10 @@ bool init(bool touchpad_as_back)
 
 void shutdown()
 {
+    // the PWM thread takes the same mutex, so it must be stopped without holding it
+    pwm_running = false;
+    if (pwm_thread.joinable()) pwm_thread.join();
+
     std::lock_guard<std::recursive_mutex> lock(mtx);
     if (!initialized) return;
 
@@ -285,11 +354,20 @@ void set_rumble(int slot, float left, float right, unsigned int rumble_length_ms
     std::lock_guard<std::recursive_mutex> lock(mtx);
     if (!valid(slot)) return;
 
-    const Uint16 low = (Uint16)(std::min(1.0f, std::max(0.0f, left)) * 65535.0f);
-    const Uint16 high = (Uint16)(std::min(1.0f, std::max(0.0f, right)) * 65535.0f);
+    Slot &s = slots[slot];
+    s.rumble_left = std::min(1.0f, std::max(0.0f, left));
+    s.rumble_right = std::min(1.0f, std::max(0.0f, right));
+
+    if (needs_pwm(s)) {
+        // starts with the motor on, the PWM thread switches it off and on again
+        apply_rumble(s, true);
+        return;
+    }
+
     // a duration of 0 would stop the rumble right away in SDL, but it has to last until the next call like XInput
     const Uint32 duration = rumble_length_ms ? rumble_length_ms : 0xFFFFFFFFu;
-    SDL_RumbleGamepad(slots[slot].pad, low, high, duration);
+    s.light_motor_on = false;
+    SDL_RumbleGamepad(s.pad, to_u16(s.rumble_left), to_u16(s.rumble_right), duration);
 }
 
 Type get_type(int slot)
@@ -317,7 +395,7 @@ Type get_type(int slot)
 
 namespace sdl_pad {
 
-bool init(bool) { return false; }
+bool init(bool, bool) { return false; }
 void shutdown() {}
 void update() {}
 bool is_connected(int) { return false; }

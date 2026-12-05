@@ -17,6 +17,7 @@
 
 #include "dll/steam_controller.h"
 #include "dll/gamepad_sdl.h"
+#include "dll/steam_client.h"
 
 #define JOY_ID_START 10
 #define STICK_DPAD 3
@@ -42,10 +43,21 @@ inline void GamepadSetRumble(GAMEPAD_DEVICE device, float left, float right,  un
 
 // ---- gamepad backend: the bundled gamepad library (XInput on Windows), or SDL3 with 'use_sdl=1' in configs.app.ini ----
 static bool gbe_use_sdl = false;
+static unsigned int gbe_rumble_strength = 100;
+static bool gbe_rumble_swap_motors = false;
 
-static void gbe_pad_select_backend(bool use_sdl, bool touchpad_as_back)
+// left: heavy motor, right: light motor, both 0.0 - 1.0
+static void gbe_rumble_adjust(float &left, float &right, unsigned int strength_percent, bool swap_motors)
 {
-    gbe_use_sdl = use_sdl && sdl_pad::init(touchpad_as_back);
+    if (swap_motors) std::swap(left, right);
+    const float scale = (float)std::min(100u, strength_percent) / 100.0f;
+    left = std::min(1.0f, std::max(0.0f, left * scale));
+    right = std::min(1.0f, std::max(0.0f, right * scale));
+}
+
+static void gbe_pad_select_backend(bool use_sdl, bool touchpad_as_back, bool smooth_light_motor)
+{
+    gbe_use_sdl = use_sdl && sdl_pad::init(touchpad_as_back, smooth_light_motor);
     if (use_sdl && !gbe_use_sdl) {
         PRINT_DEBUG("SDL gamepad backend failed to start, using the default one");
     }
@@ -85,6 +97,7 @@ static void gbe_pad_stick_norm_xy(GAMEPAD_DEVICE device, GAMEPAD_STICK stick, fl
 }
 static void gbe_pad_set_rumble(GAMEPAD_DEVICE device, float left, float right, unsigned int rumble_length_ms)
 {
+    gbe_rumble_adjust(left, right, gbe_rumble_strength, gbe_rumble_swap_motors);
     if (gbe_use_sdl) sdl_pad::set_rumble((int)device, left, right, rumble_length_ms);
     else GamepadSetRumble(device, left, right, rumble_length_ms);
 }
@@ -309,7 +322,9 @@ bool Steam_Controller::Init(bool bExplicitlyCallRunFrame)
         return true;
     }
 
-    gbe_pad_select_backend(settings->controller_settings.use_sdl, settings->controller_settings.sdl_touchpad_as_back);
+    gbe_rumble_strength = settings->controller_settings.rumble_strength;
+    gbe_rumble_swap_motors = settings->controller_settings.rumble_swap_motors;
+    gbe_pad_select_backend(settings->controller_settings.use_sdl, settings->controller_settings.sdl_touchpad_as_back, settings->controller_settings.ds3_smooth_rumble);
     GamepadInit();
     GamepadUpdate();
 
@@ -479,6 +494,65 @@ void Steam_Controller::EnableActionEventCallbacks( SteamInputActionEventCallback
 // Synchronize API state with the latest Steam Controller inputs available. This
 // is performed automatically by SteamAPI_RunCallbacks, but for the absolute lowest
 // possible latency, you call this directly before reading controller state.
+// true on the frame where the button goes down, a button that is already down when it is first seen doesn't count
+static bool gbe_press_edge(bool pressed, bool &was_pressed, bool &state_known)
+{
+    const bool edge = state_known && pressed && !was_pressed;
+    was_pressed = pressed;
+    state_known = true;
+    return edge;
+}
+
+// SCREENSHOT=BACK in a PS4 config is the Share button, it takes a screenshot with the overlay like the hotkey
+void Steam_Controller::check_screenshot_action()
+{
+    if (!settings->controller_settings.screenshot_action) return;
+
+    if (!screenshot_action_searched) {
+        screenshot_action_searched = true;
+        for (const auto &action : digital_action_handles) {
+            if (common_helpers::to_lower(action.first) == "screenshot") {
+                screenshot_action_handle = action.second;
+                PRINT_DEBUG("found the SCREENSHOT action: '%s'", action.first.c_str());
+                break;
+            }
+        }
+    }
+    if (!screenshot_action_handle) return;
+
+    for (const auto &controller : controllers) {
+        const int device = (int)controller.first - 1;
+        if (device < 0 || device >= GAMEPAD_COUNT) continue;
+
+        bool pressed = false;
+        if (GamepadIsConnected((GAMEPAD_DEVICE)device)) {
+            // same as what the game gets for this action, including the active action set
+            const auto data = GetDigitalActionData(controller.first, screenshot_action_handle);
+            pressed = data.bActive && data.bState;
+        }
+
+        if (!gbe_press_edge(pressed, screenshot_was_pressed[device], screenshot_state_known[device])) continue;
+
+        // same cooldown as the hotkey
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_screenshot_time <= std::chrono::seconds(1)) continue;
+        last_screenshot_time = now;
+
+        if (!settings->enable_screenshot) {
+            PRINT_DEBUG("screenshots are disabled in the overlay settings");
+            continue;
+        }
+
+        auto client = get_steam_client();
+        if (client && client->steam_screenshots && client->steam_screenshots->overlay_take_screenshot) {
+            PRINT_DEBUG("controller %i: SCREENSHOT action pressed, taking a screenshot", device);
+            client->steam_screenshots->overlay_take_screenshot();
+        } else {
+            PRINT_DEBUG("controller %i: SCREENSHOT action pressed, but there is no overlay to take a screenshot", device);
+        }
+    }
+}
+
 void Steam_Controller::RunFrame(bool bReservedValue)
 {
     std::lock_guard<std::recursive_mutex> lock(global_mutex);
@@ -489,6 +563,7 @@ void Steam_Controller::RunFrame(bool bReservedValue)
 
     GamepadUpdate();
     report_device_changes();
+    check_screenshot_action();
 }
 
 void Steam_Controller::RunFrame()
