@@ -21,16 +21,27 @@ enum Type {
     TYPE_SWITCH,
 };
 
-// touchpad_as_back: the touchpad click of PS4/PS5 pads also counts as the Back button
+// touchpad_as_back: the touchpad click of PS4/PS5 pads acts as the Back button, and
+// is no longer reported as touchpad click/touch (EXTRA_TOUCHPAD_*)
 // returns false if SDL couldn't be initialized
 bool init(bool touchpad_as_back);
 void shutdown();
 // finds new/removed pads and reads the state of all of them
 void update();
 
+// buttons that the bundled gamepad library doesn't have
+enum ExtraButton {
+    EXTRA_TOUCHPAD_CLICK = 0,
+    EXTRA_TOUCHPAD_TOUCH,
+    EXTRA_MISC1,
+};
+
 // 'slot' is 0 - 3 like GAMEPAD_DEVICE
 bool is_connected(int slot);
 bool button_down(int slot, int gamepad_button); // GAMEPAD_BUTTON
+bool extra_button_down(int slot, ExtraButton button);
+// true if the pad has a touchpad (PS4/PS5)
+bool has_touchpad(int slot);
 float trigger_length(int slot, int gamepad_trigger); // GAMEPAD_TRIGGER, 0.0 - 1.0
 float stick_length(int slot, int gamepad_stick);     // GAMEPAD_STICK, 0.0 - 1.0 after the dead zone
 void stick_norm_xy(int slot, int gamepad_stick, float *out_x, float *out_y);

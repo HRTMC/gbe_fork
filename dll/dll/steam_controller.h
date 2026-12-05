@@ -62,6 +62,10 @@ enum EXTRA_GAMEPAD_BUTTONS {
     BUTTON_STICK_RIGHT_DOWN = BUTTON_COUNT + 8,
     BUTTON_STICK_RIGHT_LEFT = BUTTON_COUNT + 9,
     BUTTON_STICK_RIGHT_RIGHT = BUTTON_COUNT + 10,
+    // only available with the SDL backend (use_sdl=1)
+    BUTTON_TOUCHPAD_CLICK = BUTTON_COUNT + 11, // PS4/PS5 touchpad click
+    BUTTON_TOUCHPAD_TOUCH = BUTTON_COUNT + 12, // PS4/PS5 touchpad touched
+    BUTTON_MISC1 = BUTTON_COUNT + 13,          // Xbox Series share, PS5 mute, Switch capture
 };
 
 class Steam_Controller :

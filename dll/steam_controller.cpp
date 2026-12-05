@@ -142,6 +142,9 @@ const std::map<std::string, int> Steam_Controller::button_strings = {
     {"B", BUTTON_B},
     {"X", BUTTON_X},
     {"Y", BUTTON_Y},
+    {"CLICK", BUTTON_TOUCHPAD_CLICK},
+    {"TOUCH", BUTTON_TOUCHPAD_TOUCH},
+    {"MISC1", BUTTON_MISC1},
     {"DLTRIGGER", BUTTON_LTRIGGER},
     {"DRTRIGGER", BUTTON_RTRIGGER},
     {"DLJOYUP", BUTTON_STICK_LEFT_UP},
@@ -620,6 +623,21 @@ ControllerDigitalActionHandle_t Steam_Controller::GetDigitalActionHandle( const 
 }
 
 
+// On a pad without a touchpad the Back button is also the fallback of CLICK. If the active action set
+// uses CLICK, the Back button belongs to CLICK there: the actions that are only bound to BACK
+// (for example the Share button of a PlayStation config) must not fire together with it.
+static bool gbe_back_belongs_to_click(bool pad_has_touchpad, const std::set<int> &action_buttons, const Controller_Map &active_map)
+{
+    if (pad_has_touchpad) return false;
+    if (!action_buttons.count(BUTTON_BACK) || action_buttons.count(BUTTON_TOUCHPAD_CLICK)) return false;
+
+    for (const auto &action : active_map.active_digital) {
+        if (action.second.count(BUTTON_TOUCHPAD_CLICK)) return true;
+    }
+
+    return false;
+}
+
 // Returns the current state of the supplied digital game action
 ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( ControllerHandle_t controllerHandle, ControllerDigitalActionHandle_t digitalActionHandle )
 {
@@ -636,13 +654,33 @@ ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( Controller
     digitalData.bActive = true;
 
     GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controllerHandle - 1);
+    const bool pad_has_touchpad = gbe_use_sdl && sdl_pad::has_touchpad((int)device);
+    const bool back_is_click = gbe_back_belongs_to_click(pad_has_touchpad, buttons, controller->second.active_map);
 
     for (auto button : buttons) {
         bool pressed = false;
+        if (button == BUTTON_BACK && back_is_click) {
+            // handled by CLICK of the active action set
+            continue;
+        }
         if (button < BUTTON_COUNT) {
             pressed = GamepadButtonDown(device, (GAMEPAD_BUTTON)button);
         } else {
             switch (button) {
+                case BUTTON_TOUCHPAD_CLICK:
+                    if (pad_has_touchpad) {
+                        pressed = sdl_pad::extra_button_down((int)device, sdl_pad::EXTRA_TOUCHPAD_CLICK);
+                    } else {
+                        // a pad without a touchpad uses its Back button (this is also the glyph that is shown for it)
+                        pressed = GamepadButtonDown(device, BUTTON_BACK);
+                    }
+                    break;
+                case BUTTON_TOUCHPAD_TOUCH:
+                    pressed = gbe_use_sdl && sdl_pad::extra_button_down((int)device, sdl_pad::EXTRA_TOUCHPAD_TOUCH);
+                    break;
+                case BUTTON_MISC1:
+                    pressed = gbe_use_sdl && sdl_pad::extra_button_down((int)device, sdl_pad::EXTRA_MISC1);
+                    break;
                 case BUTTON_LTRIGGER:
                     pressed = GamepadTriggerLength(device, TRIGGER_LEFT) > 0.8;
                     break;
@@ -767,6 +805,29 @@ static EInputActionOrigin gbe_origin_to_xbox360(EInputActionOrigin origin)
     return origin;
 }
 
+// origins of the buttons that only exist on some controller families, already for the final type
+// the touchpad click of a pad without a touchpad is shown as its Back button
+static EInputActionOrigin gbe_extra_button_origin(ESteamInputType type, int button)
+{
+    switch (button) {
+        case BUTTON_TOUCHPAD_CLICK:
+            if (type == k_ESteamInputType_PS3Controller || type == k_ESteamInputType_PS4Controller) return k_EInputActionOrigin_PS4_CenterPad_Click;
+            if (type == k_ESteamInputType_PS5Controller) return k_EInputActionOrigin_PS5_CenterPad_Click;
+            return gbe_translate_xbox360_origin(type, k_EInputActionOrigin_XBox360_Back);
+        case BUTTON_TOUCHPAD_TOUCH:
+            if (type == k_ESteamInputType_PS3Controller || type == k_ESteamInputType_PS4Controller) return k_EInputActionOrigin_PS4_CenterPad_Touch;
+            if (type == k_ESteamInputType_PS5Controller) return k_EInputActionOrigin_PS5_CenterPad_Touch;
+            return k_EInputActionOrigin_None;
+        case BUTTON_MISC1:
+            if (type == k_ESteamInputType_PS5Controller) return k_EInputActionOrigin_PS5_Mute;
+            if (type == k_ESteamInputType_XBoxOneController) return k_EInputActionOrigin_XBoxOne_Share;
+            if (type == k_ESteamInputType_SwitchProController) return k_EInputActionOrigin_Switch_Capture;
+            return k_EInputActionOrigin_None;
+        default:
+            return k_EInputActionOrigin_None;
+    }
+}
+
 // Get the origin(s) for a digital action within an action set. Returns the number of origins supplied in originsOut. Use this to display the appropriate on-screen prompt for the action.
 // originsOut should point to a STEAM_CONTROLLER_MAX_ORIGINS sized array of EControllerActionOrigin handles
 int Steam_Controller::GetDigitalActionOrigins( ControllerHandle_t controllerHandle, ControllerActionSetHandle_t actionSetHandle, ControllerDigitalActionHandle_t digitalActionHandle, EControllerActionOrigin *originsOut )
@@ -792,6 +853,10 @@ int Steam_Controller::GetDigitalActionOrigins( InputHandle_t inputHandle, InputA
 
     auto a = map->second.active_digital.find(digitalActionHandle);
     if (a == map->second.active_digital.end()) return 0;
+
+    const ESteamInputType type = GetInputTypeForHandle(inputHandle);
+    // origins that are already for the final controller type, these are not translated
+    bool is_final[STEAM_INPUT_MAX_ORIGINS] = {};
 
     int count = 0;
     for (auto button: a->second) {
@@ -872,6 +937,13 @@ int Steam_Controller::GetDigitalActionOrigins( InputHandle_t inputHandle, InputA
                 originsOut[count] = k_EInputActionOrigin_XBox360_DPad_East;
                 break;
 
+            case BUTTON_TOUCHPAD_CLICK:
+            case BUTTON_TOUCHPAD_TOUCH:
+            case BUTTON_MISC1:
+                originsOut[count] = gbe_extra_button_origin(type, button);
+                is_final[count] = true;
+                break;
+
             default:
                 originsOut[count] = k_EInputActionOrigin_None;
                 break;
@@ -883,9 +955,8 @@ int Steam_Controller::GetDigitalActionOrigins( InputHandle_t inputHandle, InputA
         }
     }
 
-    {
-        const ESteamInputType type = GetInputTypeForHandle(inputHandle);
-        for (int i = 0; i < count; ++i) originsOut[i] = gbe_translate_xbox360_origin(type, originsOut[i], settings->controller_settings.back_as_touchpad);
+    for (int i = 0; i < count; ++i) {
+        if (!is_final[i]) originsOut[i] = gbe_translate_xbox360_origin(type, originsOut[i], settings->controller_settings.back_as_touchpad);
     }
 
     return count;

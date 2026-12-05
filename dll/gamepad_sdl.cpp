@@ -21,6 +21,7 @@ struct Slot {
 
     // state read in update()
     bool buttons[SDL_GAMEPAD_BUTTON_COUNT]{};
+    bool touchpad_touched = false;
     float stick_x[STICK_COUNT]{}, stick_y[STICK_COUNT]{};   // after the dead zone, y up is positive
     float stick_len[STICK_COUNT]{};
     float trigger[TRIGGER_COUNT]{};
@@ -126,6 +127,21 @@ void read_state(Slot &s)
                  SDL_GetGamepadAxis(s.pad, SDL_GAMEPAD_AXIS_RIGHTX), SDL_GetGamepadAxis(s.pad, SDL_GAMEPAD_AXIS_RIGHTY),
                  (float)GAMEPAD_DEADZONE_RIGHT_STICK);
 
+    // touchpad fingers (only reported by the HIDAPI PS4/PS5 drivers)
+    s.touchpad_touched = false;
+    const int touchpads = SDL_GetNumGamepadTouchpads(s.pad);
+    for (int t = 0; t < touchpads && !s.touchpad_touched; ++t) {
+        const int fingers = SDL_GetNumGamepadTouchpadFingers(s.pad, t);
+        for (int f = 0; f < fingers; ++f) {
+            bool down = false;
+            float x = 0, y = 0, pressure = 0;
+            if (SDL_GetGamepadTouchpadFinger(s.pad, t, f, &down, &x, &y, &pressure) && down) {
+                s.touchpad_touched = true;
+                break;
+            }
+        }
+    }
+
     s.trigger[TRIGGER_LEFT] = trigger_value(SDL_GetGamepadAxis(s.pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
     s.trigger[TRIGGER_RIGHT] = trigger_value(SDL_GetGamepadAxis(s.pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
 }
@@ -218,6 +234,29 @@ bool button_down(int slot, int gamepad_button)
     }
 }
 
+bool has_touchpad(int slot)
+{
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    if (!valid(slot)) return false;
+    // the button exists in the mapping (DirectInput/RawInput), or the driver reports touchpad fingers (HIDAPI)
+    return SDL_GamepadHasButton(slots[slot].pad, SDL_GAMEPAD_BUTTON_TOUCHPAD) || SDL_GetNumGamepadTouchpads(slots[slot].pad) > 0;
+}
+
+bool extra_button_down(int slot, ExtraButton button)
+{
+    std::lock_guard<std::recursive_mutex> lock(mtx);
+    if (!valid(slot)) return false;
+
+    const auto &s = slots[slot];
+    switch (button) {
+        // with touchpad_as_back the touchpad only acts as the Back button
+        case EXTRA_TOUCHPAD_CLICK: return !touchpad_back && s.buttons[SDL_GAMEPAD_BUTTON_TOUCHPAD];
+        case EXTRA_TOUCHPAD_TOUCH: return !touchpad_back && s.touchpad_touched;
+        case EXTRA_MISC1:          return s.buttons[SDL_GAMEPAD_BUTTON_MISC1];
+        default:                   return false;
+    }
+}
+
 float trigger_length(int slot, int gamepad_trigger)
 {
     std::lock_guard<std::recursive_mutex> lock(mtx);
@@ -283,6 +322,8 @@ void shutdown() {}
 void update() {}
 bool is_connected(int) { return false; }
 bool button_down(int, int) { return false; }
+bool extra_button_down(int, ExtraButton) { return false; }
+bool has_touchpad(int) { return false; }
 float trigger_length(int, int) { return 0.0f; }
 float stick_length(int, int) { return 0.0f; }
 void stick_norm_xy(int, int, float *out_x, float *out_y) { *out_x = *out_y = 0.0f; }
