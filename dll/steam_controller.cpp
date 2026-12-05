@@ -16,6 +16,7 @@
    <http://www.gnu.org/licenses/>.  */
 
 #include "dll/steam_controller.h"
+#include "dll/gamepad_sdl.h"
 
 #define JOY_ID_START 10
 #define STICK_DPAD 3
@@ -37,6 +38,67 @@ inline float GamepadStickLength(GAMEPAD_DEVICE device, GAMEPAD_STICK stick) { re
 inline void GamepadSetRumble(GAMEPAD_DEVICE device, float left, float right,  unsigned int rumble_length_ms) {}
 
 #endif
+
+
+// ---- gamepad backend: the bundled gamepad library (XInput on Windows), or SDL3 with 'use_sdl=1' in configs.app.ini ----
+static bool gbe_use_sdl = false;
+
+static void gbe_pad_select_backend(bool use_sdl, bool touchpad_as_back)
+{
+    gbe_use_sdl = use_sdl && sdl_pad::init(touchpad_as_back);
+    if (use_sdl && !gbe_use_sdl) {
+        PRINT_DEBUG("SDL gamepad backend failed to start, using the default one");
+    }
+}
+
+static void gbe_pad_init() { if (!gbe_use_sdl) GamepadInit(); }
+static void gbe_pad_shutdown()
+{
+    if (gbe_use_sdl) {
+        sdl_pad::shutdown();
+        gbe_use_sdl = false;
+    } else {
+        GamepadShutdown();
+    }
+}
+static void gbe_pad_update() { if (gbe_use_sdl) sdl_pad::update(); else GamepadUpdate(); }
+static GAMEPAD_BOOL gbe_pad_is_connected(GAMEPAD_DEVICE device)
+{
+    return gbe_use_sdl ? (sdl_pad::is_connected((int)device) ? GAMEPAD_TRUE : GAMEPAD_FALSE) : GamepadIsConnected(device);
+}
+static GAMEPAD_BOOL gbe_pad_button_down(GAMEPAD_DEVICE device, GAMEPAD_BUTTON button)
+{
+    return gbe_use_sdl ? (sdl_pad::button_down((int)device, (int)button) ? GAMEPAD_TRUE : GAMEPAD_FALSE) : GamepadButtonDown(device, button);
+}
+static float gbe_pad_trigger_length(GAMEPAD_DEVICE device, GAMEPAD_TRIGGER trigger)
+{
+    return gbe_use_sdl ? sdl_pad::trigger_length((int)device, (int)trigger) : GamepadTriggerLength(device, trigger);
+}
+static float gbe_pad_stick_length(GAMEPAD_DEVICE device, GAMEPAD_STICK stick)
+{
+    return gbe_use_sdl ? sdl_pad::stick_length((int)device, (int)stick) : GamepadStickLength(device, stick);
+}
+static void gbe_pad_stick_norm_xy(GAMEPAD_DEVICE device, GAMEPAD_STICK stick, float *out_x, float *out_y)
+{
+    if (gbe_use_sdl) sdl_pad::stick_norm_xy((int)device, (int)stick, out_x, out_y);
+    else GamepadStickNormXY(device, stick, out_x, out_y);
+}
+static void gbe_pad_set_rumble(GAMEPAD_DEVICE device, float left, float right, unsigned int rumble_length_ms)
+{
+    if (gbe_use_sdl) sdl_pad::set_rumble((int)device, left, right, rumble_length_ms);
+    else GamepadSetRumble(device, left, right, rumble_length_ms);
+}
+
+// everything below goes through the selected backend
+#define GamepadInit gbe_pad_init
+#define GamepadShutdown gbe_pad_shutdown
+#define GamepadUpdate gbe_pad_update
+#define GamepadIsConnected gbe_pad_is_connected
+#define GamepadButtonDown gbe_pad_button_down
+#define GamepadTriggerLength gbe_pad_trigger_length
+#define GamepadStickLength gbe_pad_stick_length
+#define GamepadStickNormXY gbe_pad_stick_norm_xy
+#define GamepadSetRumble gbe_pad_set_rumble
 
 
 
@@ -244,6 +306,7 @@ bool Steam_Controller::Init(bool bExplicitlyCallRunFrame)
         return true;
     }
 
+    gbe_pad_select_backend(settings->controller_settings.use_sdl, settings->controller_settings.sdl_touchpad_as_back);
     GamepadInit();
     GamepadUpdate();
 
@@ -1248,6 +1311,18 @@ ESteamInputType Steam_Controller::GetInputTypeForHandle( ControllerHandle_t cont
     if (settings->controller_settings.controller_type_override == "XBOXONE") return k_ESteamInputType_XBoxOneController;
     // Nintendo
     if (settings->controller_settings.controller_type_override == "SWITCH") return k_ESteamInputType_SwitchProController;
+
+    // no override: use what SDL reports for the pad
+    if (gbe_use_sdl) {
+        switch (sdl_pad::get_type((int)controllerHandle - 1)) {
+            case sdl_pad::TYPE_PS3: return k_ESteamInputType_PS3Controller;
+            case sdl_pad::TYPE_PS4: return k_ESteamInputType_PS4Controller;
+            case sdl_pad::TYPE_PS5: return k_ESteamInputType_PS5Controller;
+            case sdl_pad::TYPE_XBOXONE: return k_ESteamInputType_XBoxOneController;
+            case sdl_pad::TYPE_SWITCH: return k_ESteamInputType_SwitchProController;
+            default: break;
+        }
+    }
 
     return k_ESteamInputType_XBox360Controller;
 }

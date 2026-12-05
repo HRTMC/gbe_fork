@@ -649,6 +649,9 @@ static void parse_controller_config(class Settings *settings_client)
     PRINT_DEBUG("Setting Controller type override to: '%s'", type.c_str());
     settings_client->controller_settings.back_as_touchpad = ini.GetBoolValue("app::controller", "back_as_touchpad", false);
     PRINT_DEBUG("Back button shown as touchpad click: %i", (int)settings_client->controller_settings.back_as_touchpad);
+    settings_client->controller_settings.use_sdl = ini.GetBoolValue("app::controller", "use_sdl", false);
+    settings_client->controller_settings.sdl_touchpad_as_back = ini.GetBoolValue("app::controller", "sdl_touchpad_as_back", false);
+    PRINT_DEBUG("Use SDL for gamepads: %i, touchpad as back: %i", (int)settings_client->controller_settings.use_sdl, (int)settings_client->controller_settings.sdl_touchpad_as_back);
     
     bool enabled = ini.GetBoolValue("app::controller", "steam_input", false);
     settings_client->controller_settings.enabled = enabled;

@@ -907,7 +907,7 @@ if _OPTIONS["build-sdl"] or _OPTIONS["all-build"] then
         -- enable / disable SDL subsystems
         "SDL_AUDIO=OFF",
         "SDL_VIDEO=OFF",
-        "SDL_HIDAPI=OFF",
+        "SDL_HIDAPI=ON",
         "SDL_SENSOR=OFF",
         "SDL_DIALOG=OFF",
         "SDL_TRAY=OFF",

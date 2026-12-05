@@ -112,6 +112,10 @@ struct Controller_Settings {
     std::string controller_type_override{};
     // show the touchpad click instead of Share/Create for the Back button on PS3/PS4/PS5 types
     bool back_as_touchpad{};
+    // read pads with SDL3 instead of the bundled gamepad library
+    bool use_sdl{};
+    // SDL backend: the touchpad click of PS4/PS5 pads also acts as the Back button
+    bool sdl_touchpad_as_back{};
     bool enabled{};
 };
 

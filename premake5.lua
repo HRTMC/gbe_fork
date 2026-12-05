@@ -457,6 +457,13 @@ local common_link_win = {
     "Iphlpapi" .. static_postfix,
     "Wldap32"  .. static_postfix,
     "Winmm"    .. static_postfix,
+    -- needed by the static SDL3 (gamepad)
+    "Setupapi" .. static_postfix,
+    "Imm32"    .. static_postfix,
+    "Version"  .. static_postfix,
+    "Ole32"    .. static_postfix,
+    "Oleaut32" .. static_postfix,
+    "Uuid"     .. static_postfix,
     "Bcrypt"   .. static_postfix,
     "Dbghelp"  .. static_postfix,
     "ntdll"    .. static_postfix,
