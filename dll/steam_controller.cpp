@@ -17,6 +17,7 @@
 
 #include "dll/steam_controller.h"
 #include "dll/gamepad_sdl.h"
+#include "dll/dll.h"
 #include "dll/steam_client.h"
 
 #define JOY_ID_START 10
