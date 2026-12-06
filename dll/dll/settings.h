@@ -120,8 +120,6 @@ struct Controller_Settings {
     bool rumble_swap_motors{};
     // read pads with SDL3 instead of the bundled gamepad library
     bool use_sdl{};
-    // SDL backend: the light motor of a DualShock 3 is only on/off, dim it with PWM
-    bool ds3_smooth_rumble = true;
     // SDL backend: the touchpad click of PS4/PS5 pads also acts as the Back button
     bool sdl_touchpad_as_back{};
     bool enabled{};

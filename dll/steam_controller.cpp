@@ -56,9 +56,9 @@ static void gbe_rumble_adjust(float &left, float &right, unsigned int strength_p
     right = std::min(1.0f, std::max(0.0f, right * scale));
 }
 
-static void gbe_pad_select_backend(bool use_sdl, bool touchpad_as_back, bool smooth_light_motor)
+static void gbe_pad_select_backend(bool use_sdl, bool touchpad_as_back)
 {
-    gbe_use_sdl = use_sdl && sdl_pad::init(touchpad_as_back, smooth_light_motor);
+    gbe_use_sdl = use_sdl && sdl_pad::init(touchpad_as_back);
     if (use_sdl && !gbe_use_sdl) {
         PRINT_DEBUG("SDL gamepad backend failed to start, using the default one");
     }
@@ -114,29 +114,178 @@ static void gbe_pad_set_rumble(GAMEPAD_DEVICE device, float left, float right, u
 #define GamepadStickNormXY gbe_pad_stick_norm_xy
 #define GamepadSetRumble gbe_pad_set_rumble
 
+// debug logs: the name of an action/action set from its handle
+template <typename T>
+static std::string gbe_name_of_handle(const std::map<std::string, T> &handles, uint64 handle)
+{
+    for (const auto &h : handles) {
+        if ((uint64)h.second == handle) return h.first;
+    }
+    return "?";
+}
+
 
 
 Controller_Action::Controller_Action(ControllerHandle_t controller_handle) {
     this->controller_handle = controller_handle;
 }
 
+// ---- action set layers ----
+// A layer is put on top of the active action set. For every physical input that the layer binds, the layer's
+// binding replaces what the lower action sets have for that input, all other inputs keep their bindings.
+// Activating a different action set removes all layers, activating the same one again keeps them.
+
+static bool gbe_is_dpad_button(int button)
+{
+    return button == BUTTON_DPAD_UP || button == BUTTON_DPAD_DOWN || button == BUTTON_DPAD_LEFT || button == BUTTON_DPAD_RIGHT;
+}
+
+static bool gbe_is_left_stick_button(int button)
+{
+    return button == BUTTON_STICK_LEFT_UP || button == BUTTON_STICK_LEFT_DOWN || button == BUTTON_STICK_LEFT_LEFT || button == BUTTON_STICK_LEFT_RIGHT;
+}
+
+static bool gbe_is_right_stick_button(int button)
+{
+    return button == BUTTON_STICK_RIGHT_UP || button == BUTTON_STICK_RIGHT_DOWN || button == BUTTON_STICK_RIGHT_LEFT || button == BUTTON_STICK_RIGHT_RIGHT;
+}
+
+// the digital bindings and analog bindings of one layer, to see which inputs it takes over
+struct Layer_Inputs {
+    std::set<int> buttons{};
+    std::set<int> analogs{};
+
+    explicit Layer_Inputs(const Controller_Map &layer)
+    {
+        for (const auto &a : layer.active_digital) buttons.insert(a.second.begin(), a.second.end());
+        for (const auto &a : layer.active_analog) analogs.insert(a.second.first.begin(), a.second.first.end());
+    }
+
+    bool any_button(bool (*is_in_group)(int)) const
+    {
+        for (int b : buttons) if (is_in_group(b)) return true;
+        return false;
+    }
+
+    // does the layer take over this digital button? (also when it binds the whole trigger/stick/dpad as analog)
+    bool overrides_button(int button) const
+    {
+        if (buttons.count(button)) return true;
+        if (button == BUTTON_LTRIGGER) return analogs.count(TRIGGER_LEFT) > 0;
+        if (button == BUTTON_RTRIGGER) return analogs.count(TRIGGER_RIGHT) > 0;
+        if (gbe_is_left_stick_button(button)) return analogs.count(STICK_LEFT + JOY_ID_START) > 0;
+        if (gbe_is_right_stick_button(button)) return analogs.count(STICK_RIGHT + JOY_ID_START) > 0;
+        if (gbe_is_dpad_button(button)) return analogs.count(STICK_DPAD + JOY_ID_START) > 0;
+        return false;
+    }
+
+    // does the layer take over this analog input? (also when it binds the buttons of the trigger/stick/dpad)
+    bool overrides_analog(int analog) const
+    {
+        if (analogs.count(analog)) return true;
+        if (analog == TRIGGER_LEFT) return buttons.count(BUTTON_LTRIGGER) > 0;
+        if (analog == TRIGGER_RIGHT) return buttons.count(BUTTON_RTRIGGER) > 0;
+        if (analog == STICK_LEFT + JOY_ID_START) return any_button(gbe_is_left_stick_button);
+        if (analog == STICK_RIGHT + JOY_ID_START) return any_button(gbe_is_right_stick_button);
+        if (analog == STICK_DPAD + JOY_ID_START) return any_button(gbe_is_dpad_button);
+        return false;
+    }
+};
+
 void Controller_Action::activate_action_set(ControllerDigitalActionHandle_t active_set, std::map<ControllerActionSetHandle_t, struct Controller_Map> &controller_maps) {
     auto map = controller_maps.find(active_set);
     if (map == controller_maps.end()) return;
+
+    // a new action set removes the layers of the old one, the same one again doesn't
+    if (this->active_set != active_set) active_layers.clear();
+
     this->active_set = active_set;
     this->active_map = map->second;
 }
 
+bool Controller_Action::activate_layer(ControllerActionSetHandle_t layer, std::map<ControllerActionSetHandle_t, struct Controller_Map> &controller_maps) {
+    auto map = controller_maps.find(layer);
+    if (map == controller_maps.end()) return false;
+
+    for (const auto &l : active_layers) {
+        if (l.first == layer) return false;
+    }
+
+    // at most STEAM_CONTROLLER_MAX_ACTIVE_LAYERS, the oldest one is dropped
+    if (active_layers.size() >= STEAM_CONTROLLER_MAX_ACTIVE_LAYERS) active_layers.erase(active_layers.begin());
+
+    active_layers.emplace_back(layer, map->second);
+    return true;
+}
+
+bool Controller_Action::deactivate_layer(ControllerActionSetHandle_t layer) {
+    for (auto l = active_layers.begin(); l != active_layers.end(); ++l) {
+        if (l->first == layer) {
+            active_layers.erase(l);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void Controller_Action::deactivate_all_layers() {
+    active_layers.clear();
+}
+
 std::set<int> Controller_Action::button_id(ControllerDigitalActionHandle_t handle) {
+    std::set<int> buttons{};
     auto a = active_map.active_digital.find(handle);
-    if (a == active_map.active_digital.end()) return {};
-    return a->second;
+    if (a != active_map.active_digital.end()) buttons = a->second;
+
+    // bottom to top
+    for (const auto &layer : active_layers) {
+        const Layer_Inputs inputs(layer.second);
+        for (auto b = buttons.begin(); b != buttons.end(); ) {
+            if (inputs.overrides_button(*b)) b = buttons.erase(b); else ++b;
+        }
+
+        auto l = layer.second.active_digital.find(handle);
+        if (l != layer.second.active_digital.end()) buttons.insert(l->second.begin(), l->second.end());
+    }
+
+    return buttons;
 }
 
 std::pair<std::set<int>, enum EInputSourceMode> Controller_Action::analog_id(ControllerAnalogActionHandle_t handle) {
+    std::pair<std::set<int>, enum EInputSourceMode> analog({}, k_EInputSourceMode_None);
     auto a = active_map.active_analog.find(handle);
-    if (a == active_map.active_analog.end()) return std::pair<std::set<int>, enum EInputSourceMode>({}, k_EInputSourceMode_None);
-    return a->second;
+    if (a != active_map.active_analog.end()) analog = a->second;
+
+    for (const auto &layer : active_layers) {
+        const Layer_Inputs inputs(layer.second);
+        for (auto s = analog.first.begin(); s != analog.first.end(); ) {
+            if (inputs.overrides_analog(*s)) s = analog.first.erase(s); else ++s;
+        }
+
+        auto l = layer.second.active_analog.find(handle);
+        if (l != layer.second.active_analog.end()) {
+            analog.first.insert(l->second.first.begin(), l->second.first.end());
+            analog.second = l->second.second;
+        }
+    }
+
+    if (analog.first.empty()) analog.second = k_EInputSourceMode_None;
+    return analog;
+}
+
+bool Controller_Action::binds_digital(int button) {
+    for (const auto &a : active_map.active_digital) {
+        if (a.second.count(button)) return true;
+    }
+
+    for (const auto &layer : active_layers) {
+        for (const auto &a : layer.second.active_digital) {
+            if (a.second.count(button)) return true;
+        }
+    }
+
+    return false;
 }
 
 
@@ -325,7 +474,7 @@ bool Steam_Controller::Init(bool bExplicitlyCallRunFrame)
 
     gbe_rumble_strength = settings->controller_settings.rumble_strength;
     gbe_rumble_swap_motors = settings->controller_settings.rumble_swap_motors;
-    gbe_pad_select_backend(settings->controller_settings.use_sdl, settings->controller_settings.sdl_touchpad_as_back, settings->controller_settings.ds3_smooth_rumble);
+    gbe_pad_select_backend(settings->controller_settings.use_sdl, settings->controller_settings.sdl_touchpad_as_back);
     GamepadInit();
     GamepadUpdate();
 
@@ -631,7 +780,8 @@ ControllerActionSetHandle_t Steam_Controller::GetActionSetHandle( const char *ps
 // your state loops, instead of trying to place it in all of your state transitions.
 void Steam_Controller::ActivateActionSet( ControllerHandle_t controllerHandle, ControllerActionSetHandle_t actionSetHandle )
 {
-    PRINT_DEBUG("%llu %llu", controllerHandle, actionSetHandle);
+    PRINT_DEBUG("%llu %llu '%s'%s", controllerHandle, actionSetHandle, gbe_name_of_handle(action_handles, actionSetHandle).c_str(),
+                controller_maps.count(actionSetHandle) ? "" : " (not in the loaded config, ignored)");
     if (controllerHandle == STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS) {
         for (auto & c: controllers) {
             c.second.activate_action_set(actionSetHandle, controller_maps);
@@ -657,23 +807,67 @@ ControllerActionSetHandle_t Steam_Controller::GetCurrentActionSet( ControllerHan
 
 void Steam_Controller::ActivateActionSetLayer( ControllerHandle_t controllerHandle, ControllerActionSetHandle_t actionSetLayerHandle )
 {
-    PRINT_DEBUG_TODO();
+    PRINT_DEBUG("controller %llu, layer %llu '%s'%s", controllerHandle, actionSetLayerHandle,
+                gbe_name_of_handle(action_handles, actionSetLayerHandle).c_str(),
+                controller_maps.count(actionSetLayerHandle) ? "" : " (not in the loaded config, ignored)");
+
+    if (controllerHandle == STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS) {
+        for (auto &c : controllers) c.second.activate_layer(actionSetLayerHandle, controller_maps);
+        return;
+    }
+
+    auto controller = controllers.find(controllerHandle);
+    if (controller == controllers.end()) return;
+
+    controller->second.activate_layer(actionSetLayerHandle, controller_maps);
 }
 
 void Steam_Controller::DeactivateActionSetLayer( ControllerHandle_t controllerHandle, ControllerActionSetHandle_t actionSetLayerHandle )
 {
-    PRINT_DEBUG_TODO();
+    PRINT_DEBUG("controller %llu, layer %llu '%s'", controllerHandle, actionSetLayerHandle,
+                gbe_name_of_handle(action_handles, actionSetLayerHandle).c_str());
+
+    if (controllerHandle == STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS) {
+        for (auto &c : controllers) c.second.deactivate_layer(actionSetLayerHandle);
+        return;
+    }
+
+    auto controller = controllers.find(controllerHandle);
+    if (controller == controllers.end()) return;
+
+    controller->second.deactivate_layer(actionSetLayerHandle);
 }
 
 void Steam_Controller::DeactivateAllActionSetLayers( ControllerHandle_t controllerHandle )
 {
-    PRINT_DEBUG_TODO();
+    PRINT_DEBUG("controller %llu", controllerHandle);
+
+    if (controllerHandle == STEAM_CONTROLLER_HANDLE_ALL_CONTROLLERS) {
+        for (auto &c : controllers) c.second.deactivate_all_layers();
+        return;
+    }
+
+    auto controller = controllers.find(controllerHandle);
+    if (controller == controllers.end()) return;
+
+    controller->second.deactivate_all_layers();
 }
 
 int Steam_Controller::GetActiveActionSetLayers( ControllerHandle_t controllerHandle, ControllerActionSetHandle_t *handlesOut )
 {
-    PRINT_DEBUG_TODO();
-    return 0;
+    PRINT_DEBUG("controller %llu", controllerHandle);
+    if (!handlesOut) return 0;
+
+    auto controller = controllers.find(controllerHandle);
+    if (controller == controllers.end()) return 0;
+
+    int count = 0;
+    for (const auto &layer : controller->second.active_layers) {
+        if (count >= STEAM_CONTROLLER_MAX_ACTIVE_LAYERS) break;
+        handlesOut[count++] = layer.first;
+    }
+
+    return count;
 }
 
 
@@ -699,19 +893,15 @@ ControllerDigitalActionHandle_t Steam_Controller::GetDigitalActionHandle( const 
 }
 
 
-// On a pad without a touchpad the Back button is also the fallback of CLICK. If the active action set
+// On a pad without a touchpad the Back button is also the fallback of CLICK. If the active action set (or one of its layers)
 // uses CLICK, the Back button belongs to CLICK there: the actions that are only bound to BACK
 // (for example the Share button of a PlayStation config) must not fire together with it.
-static bool gbe_back_belongs_to_click(bool pad_has_touchpad, const std::set<int> &action_buttons, const Controller_Map &active_map)
+static bool gbe_back_belongs_to_click(bool pad_has_touchpad, const std::set<int> &action_buttons, Controller_Action &controller)
 {
     if (pad_has_touchpad) return false;
     if (!action_buttons.count(BUTTON_BACK) || action_buttons.count(BUTTON_TOUCHPAD_CLICK)) return false;
 
-    for (const auto &action : active_map.active_digital) {
-        if (action.second.count(BUTTON_TOUCHPAD_CLICK)) return true;
-    }
-
-    return false;
+    return controller.binds_digital(BUTTON_TOUCHPAD_CLICK);
 }
 
 // Returns the current state of the supplied digital game action
@@ -726,12 +916,28 @@ ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( Controller
     if (controller == controllers.end()) return digitalData;
 
     std::set<int> buttons = controller->second.button_id(digitalActionHandle);
-    if (!buttons.size()) return digitalData;
+    if (!buttons.size()) {
+#ifndef EMU_RELEASE_BUILD
+        // log it once: the game asks for an action that has no binding in the action set that is active
+        static std::set<std::pair<ControllerActionSetHandle_t, ControllerDigitalActionHandle_t>> logged_unbound{};
+        if (logged_unbound.insert({controller->second.active_set, digitalActionHandle}).second) {
+            std::string in_sets{};
+            for (const auto &map : controller_maps) {
+                if (map.second.active_digital.count(digitalActionHandle)) in_sets += " '" + gbe_name_of_handle(action_handles, map.first) + "'";
+            }
+            PRINT_DEBUG("action '%s' is not bound in the active action set '%s', it is bound in:%s",
+                        gbe_name_of_handle(digital_action_handles, digitalActionHandle).c_str(),
+                        gbe_name_of_handle(action_handles, controller->second.active_set).c_str(),
+                        in_sets.empty() ? " (no action set)" : in_sets.c_str());
+        }
+#endif
+        return digitalData;
+    }
     digitalData.bActive = true;
 
     GAMEPAD_DEVICE device = (GAMEPAD_DEVICE)(controllerHandle - 1);
     const bool pad_has_touchpad = gbe_use_sdl && sdl_pad::has_touchpad((int)device);
-    const bool back_is_click = gbe_back_belongs_to_click(pad_has_touchpad, buttons, controller->second.active_map);
+    const bool back_is_click = gbe_back_belongs_to_click(pad_has_touchpad, buttons, controller->second);
 
     for (auto button : buttons) {
         bool pressed = false;
@@ -929,6 +1135,19 @@ int Steam_Controller::GetDigitalActionOrigins( InputHandle_t inputHandle, InputA
 
     auto a = map->second.active_digital.find(digitalActionHandle);
     if (a == map->second.active_digital.end()) return 0;
+
+#ifndef EMU_RELEASE_BUILD
+    {
+        // log it once: which action set the game asks the glyphs of
+        static std::set<std::pair<ControllerActionSetHandle_t, ControllerDigitalActionHandle_t>> logged_origins{};
+        if (logged_origins.insert({actionSetHandle, digitalActionHandle}).second) {
+            PRINT_DEBUG("glyphs of action '%s' requested for action set '%s' (active set of the controller: '%s')",
+                        gbe_name_of_handle(digital_action_handles, digitalActionHandle).c_str(),
+                        gbe_name_of_handle(action_handles, actionSetHandle).c_str(),
+                        gbe_name_of_handle(action_handles, controller->second.active_set).c_str());
+        }
+    }
+#endif
 
     const ESteamInputType type = GetInputTypeForHandle(inputHandle);
     // origins that are already for the final controller type, these are not translated

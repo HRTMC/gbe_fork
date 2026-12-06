@@ -23,10 +23,8 @@ enum Type {
 
 // touchpad_as_back: the touchpad click of PS4/PS5 pads acts as the Back button, and
 // is no longer reported as touchpad click/touch (EXTRA_TOUCHPAD_*)
-// smooth_light_motor: the light motor of a DualShock 3 is only on or off, it is switched on and off quickly
-// (PWM) to get the strength that the game asks for
 // returns false if SDL couldn't be initialized
-bool init(bool touchpad_as_back, bool smooth_light_motor);
+bool init(bool touchpad_as_back);
 void shutdown();
 // finds new/removed pads and reads the state of all of them
 void update();

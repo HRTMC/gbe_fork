@@ -33,9 +33,19 @@ struct Controller_Action {
 
     Controller_Action(ControllerHandle_t controller_handle);
 
+    // action set layers that are active on top of the active action set, the last one is the top layer
+    std::vector<std::pair<ControllerActionSetHandle_t, struct Controller_Map>> active_layers{};
+
     void activate_action_set(ControllerDigitalActionHandle_t active_set, std::map<ControllerActionSetHandle_t, struct Controller_Map> &controller_maps);
+    // false if the layer isn't in the loaded config, or it is already active
+    bool activate_layer(ControllerActionSetHandle_t layer, std::map<ControllerActionSetHandle_t, struct Controller_Map> &controller_maps);
+    bool deactivate_layer(ControllerActionSetHandle_t layer);
+    void deactivate_all_layers();
+    // the bindings of the action set with the layers on top of it
     std::set<int> button_id(ControllerDigitalActionHandle_t handle);
     std::pair<std::set<int>, enum EInputSourceMode> analog_id(ControllerAnalogActionHandle_t handle);
+    // true if any digital action of the action set or of its layers is bound to the button
+    bool binds_digital(int button);
 };
 
 
