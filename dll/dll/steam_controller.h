@@ -76,6 +76,11 @@ enum EXTRA_GAMEPAD_BUTTONS {
     BUTTON_TOUCHPAD_CLICK = BUTTON_COUNT + 11, // PS4/PS5 touchpad click
     BUTTON_TOUCHPAD_TOUCH = BUTTON_COUNT + 12, // PS4/PS5 touchpad touched
     BUTTON_MISC1 = BUTTON_COUNT + 13,          // Xbox Series share, PS5 mute, Switch capture
+    // the rear buttons/paddles (Xbox Elite, DualSense Edge, Steam Deck, ...), the 1 is the upper/primary one, the 2 the lower one
+    BUTTON_LPADDLE1 = BUTTON_COUNT + 14,
+    BUTTON_LPADDLE2 = BUTTON_COUNT + 15,
+    BUTTON_RPADDLE1 = BUTTON_COUNT + 16,
+    BUTTON_RPADDLE2 = BUTTON_COUNT + 17,
 };
 
 class Steam_Controller :

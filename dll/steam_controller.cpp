@@ -308,6 +308,10 @@ const std::map<std::string, int> Steam_Controller::button_strings = {
     {"CLICK", BUTTON_TOUCHPAD_CLICK},
     {"TOUCH", BUTTON_TOUCHPAD_TOUCH},
     {"MISC1", BUTTON_MISC1},
+    {"LPADDLE1", BUTTON_LPADDLE1},
+    {"LPADDLE2", BUTTON_LPADDLE2},
+    {"RPADDLE1", BUTTON_RPADDLE1},
+    {"RPADDLE2", BUTTON_RPADDLE2},
     {"DLTRIGGER", BUTTON_LTRIGGER},
     {"DRTRIGGER", BUTTON_RTRIGGER},
     {"DLJOYUP", BUTTON_STICK_LEFT_UP},
@@ -963,6 +967,18 @@ ControllerDigitalActionData_t Steam_Controller::GetDigitalActionData( Controller
                 case BUTTON_MISC1:
                     pressed = gbe_use_sdl && sdl_pad::extra_button_down((int)device, sdl_pad::EXTRA_MISC1);
                     break;
+                case BUTTON_LPADDLE1:
+                    pressed = gbe_use_sdl && sdl_pad::extra_button_down((int)device, sdl_pad::EXTRA_LEFT_PADDLE1);
+                    break;
+                case BUTTON_LPADDLE2:
+                    pressed = gbe_use_sdl && sdl_pad::extra_button_down((int)device, sdl_pad::EXTRA_LEFT_PADDLE2);
+                    break;
+                case BUTTON_RPADDLE1:
+                    pressed = gbe_use_sdl && sdl_pad::extra_button_down((int)device, sdl_pad::EXTRA_RIGHT_PADDLE1);
+                    break;
+                case BUTTON_RPADDLE2:
+                    pressed = gbe_use_sdl && sdl_pad::extra_button_down((int)device, sdl_pad::EXTRA_RIGHT_PADDLE2);
+                    break;
                 case BUTTON_LTRIGGER:
                     pressed = GamepadTriggerLength(device, TRIGGER_LEFT) > 0.8;
                     break;
@@ -1105,6 +1121,15 @@ static EInputActionOrigin gbe_extra_button_origin(ESteamInputType type, int butt
             if (type == k_ESteamInputType_XBoxOneController) return k_EInputActionOrigin_XBoxOne_Share;
             if (type == k_ESteamInputType_SwitchProController) return k_EInputActionOrigin_Switch_Capture;
             return k_EInputActionOrigin_None;
+        // only the Xbox One controller has glyphs for its paddles
+        case BUTTON_LPADDLE1:
+            return type == k_ESteamInputType_XBoxOneController ? k_EInputActionOrigin_XBoxOne_LeftGrip_Upper : k_EInputActionOrigin_None;
+        case BUTTON_LPADDLE2:
+            return type == k_ESteamInputType_XBoxOneController ? k_EInputActionOrigin_XBoxOne_LeftGrip_Lower : k_EInputActionOrigin_None;
+        case BUTTON_RPADDLE1:
+            return type == k_ESteamInputType_XBoxOneController ? k_EInputActionOrigin_XBoxOne_RightGrip_Upper : k_EInputActionOrigin_None;
+        case BUTTON_RPADDLE2:
+            return type == k_ESteamInputType_XBoxOneController ? k_EInputActionOrigin_XBoxOne_RightGrip_Lower : k_EInputActionOrigin_None;
         default:
             return k_EInputActionOrigin_None;
     }
@@ -1235,7 +1260,13 @@ int Steam_Controller::GetDigitalActionOrigins( InputHandle_t inputHandle, InputA
             case BUTTON_TOUCHPAD_CLICK:
             case BUTTON_TOUCHPAD_TOUCH:
             case BUTTON_MISC1:
+            case BUTTON_LPADDLE1:
+            case BUTTON_LPADDLE2:
+            case BUTTON_RPADDLE1:
+            case BUTTON_RPADDLE2:
                 originsOut[count] = gbe_extra_button_origin(type, button);
+                // a button without a glyph on this controller type gives no origin at all
+                if (originsOut[count] == k_EInputActionOrigin_None) continue;
                 is_final[count] = true;
                 break;
 

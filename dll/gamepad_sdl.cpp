@@ -284,6 +284,10 @@ bool extra_button_down(int slot, ExtraButton button)
         case EXTRA_TOUCHPAD_CLICK: return !touchpad_back && s.buttons[SDL_GAMEPAD_BUTTON_TOUCHPAD];
         case EXTRA_TOUCHPAD_TOUCH: return !touchpad_back && s.touchpad_touched;
         case EXTRA_MISC1:          return s.buttons[SDL_GAMEPAD_BUTTON_MISC1];
+        case EXTRA_LEFT_PADDLE1:   return s.buttons[SDL_GAMEPAD_BUTTON_LEFT_PADDLE1];
+        case EXTRA_LEFT_PADDLE2:   return s.buttons[SDL_GAMEPAD_BUTTON_LEFT_PADDLE2];
+        case EXTRA_RIGHT_PADDLE1:  return s.buttons[SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1];
+        case EXTRA_RIGHT_PADDLE2:  return s.buttons[SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2];
         default:                   return false;
     }
 }
