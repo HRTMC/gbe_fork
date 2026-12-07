@@ -10,6 +10,7 @@
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <mutex>
+#include <string>
 
 namespace {
 
@@ -18,6 +19,8 @@ constexpr int SLOT_COUNT = GAMEPAD_COUNT; // 4
 struct Slot {
     SDL_JoystickID id = 0;
     SDL_Gamepad *pad = nullptr;
+    // the last error of SDL_RumbleGamepad, to log a failure only when it changes
+    std::string rumble_error{};
 
     // state read in update()
     bool buttons[SDL_GAMEPAD_BUTTON_COUNT]{};
@@ -67,6 +70,22 @@ void close_slot(Slot &s)
     s = Slot{};
 }
 
+// what SDL knows about a pad that was opened: which driver reads it, and if it can rumble
+void log_pad_info(Slot &s)
+{
+    char guid[64] = {};
+    SDL_GUIDToString(SDL_GetJoystickGUID(SDL_GetGamepadJoystick(s.pad)), guid, sizeof(guid));
+    const char *path = SDL_GetGamepadPath(s.pad);
+    const bool can_rumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(s.pad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+    PRINT_DEBUG("SDL gamepad id %u: vendor 0x%04X product 0x%04X, guid %s, path '%s', can rumble: %s", (unsigned)s.id,
+                (unsigned)SDL_GetGamepadVendor(s.pad), (unsigned)SDL_GetGamepadProduct(s.pad), guid, path ? path : "",
+                can_rumble ? "yes" : "no");
+
+    if (!can_rumble && SDL_GetGamepadType(s.pad) == SDL_GAMEPAD_TYPE_PS3) {
+        PRINT_DEBUG("SDL has no rumble for this DualShock 3: with DsHidMini in SXS mode set 'sdl_ps3_driver=sxs' in configs.app.ini [app::controller]");
+    }
+}
+
 // keeps the slot of pads that stay connected, new pads take the first free slot
 void refresh_devices()
 {
@@ -104,6 +123,7 @@ void refresh_devices()
             if (s.pad) {
                 s.id = ids[i];
                 PRINT_DEBUG("SDL gamepad added: id %u '%s' type %i", (unsigned)ids[i], SDL_GetGamepadName(s.pad), (int)SDL_GetGamepadType(s.pad));
+                log_pad_info(s);
             } else {
                 PRINT_DEBUG("failed to open SDL gamepad %u: %s", (unsigned)ids[i], SDL_GetError());
             }
@@ -155,7 +175,7 @@ bool valid(int slot)
 
 namespace sdl_pad {
 
-bool init(bool touchpad_as_back)
+bool init(bool touchpad_as_back, const char *ps3_driver)
 {
     std::lock_guard<std::recursive_mutex> lock(mtx);
     if (initialized) return true;
@@ -164,6 +184,17 @@ bool init(bool touchpad_as_back)
 
     // there is no window, so pads must report in the background
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+
+    // The DualShock 3 drivers of SDL are disabled by default on Windows. DsHidMini in its SXS mode talks like the
+    // official Sony driver (sixaxis.sys), the DS3 is read with the feature report 0 and rumbles with a command packet.
+    // The hints must be set before SDL is initialized, an environment variable with the same name has priority over them.
+    const std::string driver = ps3_driver ? ps3_driver : "";
+    if (driver == "sxs") {
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, "1");
+    } else if (driver == "hid") {
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3, "1");
+    }
+    PRINT_DEBUG("SDL DualShock 3 driver: '%s'", driver.c_str());
 
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
         PRINT_DEBUG("SDL_InitSubSystem(SDL_INIT_GAMEPAD) failed: %s", SDL_GetError());
@@ -289,7 +320,17 @@ void set_rumble(int slot, float left, float right, unsigned int rumble_length_ms
     const Uint16 high = (Uint16)(std::min(1.0f, std::max(0.0f, right)) * 65535.0f);
     // a duration of 0 would stop the rumble right away in SDL, but it has to last until the next call like XInput
     const Uint32 duration = rumble_length_ms ? rumble_length_ms : 0xFFFFFFFFu;
-    SDL_RumbleGamepad(slots[slot].pad, low, high, duration);
+    Slot &s = slots[slot];
+    if (SDL_RumbleGamepad(s.pad, low, high, duration)) {
+        s.rumble_error.clear();
+    } else {
+        // the game sets the rumble many times a second, so only log when the error changes
+        const std::string error = SDL_GetError();
+        if (error != s.rumble_error) {
+            s.rumble_error = error;
+            PRINT_DEBUG("SDL_RumbleGamepad failed for slot %i: %s", slot, error.c_str());
+        }
+    }
 }
 
 Type get_type(int slot)
@@ -317,7 +358,7 @@ Type get_type(int slot)
 
 namespace sdl_pad {
 
-bool init(bool) { return false; }
+bool init(bool, const char *) { return false; }
 void shutdown() {}
 void update() {}
 bool is_connected(int) { return false; }

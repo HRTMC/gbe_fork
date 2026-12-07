@@ -23,8 +23,12 @@ enum Type {
 
 // touchpad_as_back: the touchpad click of PS4/PS5 pads acts as the Back button, and
 // is no longer reported as touchpad click/touch (EXTRA_TOUCHPAD_*)
+// ps3_driver: which SDL driver reads a DualShock 3 on Windows, SDL has none of the DS3 drivers enabled by default there:
+//   "sxs": the Sony sixaxis driver, for DsHidMini in its SXS mode (sixaxis.sys compatible), this one can rumble
+//   "hid": the PS3 driver, for a DS3 that works like a real DS3 over USB
+//   "" or anything else: nothing is enabled, the DS3 is read by SDL's generic Windows drivers, there is no rumble with some of the DsHidMini modes
 // returns false if SDL couldn't be initialized
-bool init(bool touchpad_as_back);
+bool init(bool touchpad_as_back, const char *ps3_driver);
 void shutdown();
 // finds new/removed pads and reads the state of all of them
 void update();

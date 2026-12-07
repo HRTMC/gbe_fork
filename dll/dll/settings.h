@@ -122,6 +122,8 @@ struct Controller_Settings {
     bool use_sdl{};
     // SDL backend: the touchpad click of PS4/PS5 pads also acts as the Back button
     bool sdl_touchpad_as_back{};
+    // SDL backend: the driver for a DualShock 3 on Windows: "sxs" (DsHidMini in SXS mode), "hid", or empty
+    std::string sdl_ps3_driver{};
     bool enabled{};
 };
 

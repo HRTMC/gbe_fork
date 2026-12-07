@@ -56,9 +56,9 @@ static void gbe_rumble_adjust(float &left, float &right, unsigned int strength_p
     right = std::min(1.0f, std::max(0.0f, right * scale));
 }
 
-static void gbe_pad_select_backend(bool use_sdl, bool touchpad_as_back)
+static void gbe_pad_select_backend(bool use_sdl, bool touchpad_as_back, const std::string &sdl_ps3_driver)
 {
-    gbe_use_sdl = use_sdl && sdl_pad::init(touchpad_as_back);
+    gbe_use_sdl = use_sdl && sdl_pad::init(touchpad_as_back, sdl_ps3_driver.c_str());
     if (use_sdl && !gbe_use_sdl) {
         PRINT_DEBUG("SDL gamepad backend failed to start, using the default one");
     }
@@ -474,7 +474,7 @@ bool Steam_Controller::Init(bool bExplicitlyCallRunFrame)
 
     gbe_rumble_strength = settings->controller_settings.rumble_strength;
     gbe_rumble_swap_motors = settings->controller_settings.rumble_swap_motors;
-    gbe_pad_select_backend(settings->controller_settings.use_sdl, settings->controller_settings.sdl_touchpad_as_back);
+    gbe_pad_select_backend(settings->controller_settings.use_sdl, settings->controller_settings.sdl_touchpad_as_back, settings->controller_settings.sdl_ps3_driver);
     GamepadInit();
     GamepadUpdate();
 
